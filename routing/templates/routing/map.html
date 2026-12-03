@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fuel route map</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  html, body { height: 100%; margin: 0; font: 14px/1.4 system-ui, sans-serif; }
+  body { display: flex; }
+  #side { width: 340px; overflow-y: auto; padding: 16px; box-sizing: border-box; border-right: 1px solid #ddd; }
+  #map { flex: 1; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  .total { font-size: 26px; font-weight: 700; margin: 12px 0 0; }
+  .muted { color: #666; }
+  ol { padding-left: 20px; }
+  li { margin-bottom: 12px; }
+  .error { color: #b00020; padding: 24px; }
+  @media (max-width: 700px) { body { flex-direction: column; } #side { width: 100%; max-height: 40%; } }
+</style>
+</head>
+<body>
+{% if error %}
+  <p class="error">{{ error }}</p>
+{% else %}
+  <div id="side">
+    <h1>{{ plan.start.name }} → {{ plan.finish.name }}</h1>
+    <div class="muted">{{ plan.route.distance_miles }} miles · {{ plan.route.duration_hours }} h driving</div>
+    <p class="total">${{ plan.fuel.total_cost }}</p>
+    <div class="muted">{{ plan.fuel.total_gallons }} gal at {{ plan.fuel.mpg }} mpg · avg ${{ plan.fuel.average_price_per_gallon }}/gal</div>
+    <h2 style="font-size:15px">Fuel stops</h2>
+    <ol>
+    {% for stop in plan.stops %}
+      <li><strong>{{ stop.name }}</strong><br>
+        {{ stop.city }}, {{ stop.state }} · mile {{ stop.route_mile }}<br>
+        {{ stop.gallons }} gal × ${{ stop.price_per_gallon }} = <strong>${{ stop.cost }}</strong></li>
+    {% endfor %}
+    </ol>
+  </div>
+  <div id="map"></div>
+  {{ plan|json_script:"plan-data" }}
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    // Decode Google/OSRM encoded polyline (precision 5) into [lat, lon] pairs.
+    function decodePolyline(text) {
+      const points = []; let index = 0, lat = 0, lon = 0;
+      while (index < text.length) {
+        for (const axis of [0, 1]) {
+          let shift = 0, result = 0, byte;
+          do { byte = text.charCodeAt(index++) - 63; result |= (byte & 0x1f) << shift; shift += 5; } while (byte >= 0x20);
+          const delta = (result & 1) ? ~(result >> 1) : (result >> 1);
+          if (axis === 0) lat += delta; else lon += delta;
+        }
+        points.push([lat / 1e5, lon / 1e5]);
+      }
+      return points;
+    }
+    const plan = JSON.parse(document.getElementById('plan-data').textContent);
+    const map = L.map('map');
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 18, attribution: '&copy; OpenStreetMap contributors'
+    }).addTo(map);
+    const line = L.polyline(decodePolyline(plan.route.polyline), {color: '#1a66ff', weight: 4}).addTo(map);
+    map.fitBounds(line.getBounds(), {padding: [24, 24]});
+    const dot = (p, color, label) => L.circleMarker([p.lat, p.lon],
+      {radius: 7, color: '#fff', weight: 2, fillColor: color, fillOpacity: 1}).addTo(map).bindPopup(label);
+    dot(plan.start, '#2e7d32', 'Start: ' + plan.start.name);
+    dot(plan.finish, '#c62828', 'Finish: ' + plan.finish.name);
+    plan.stops.forEach(s => L.marker([s.lat, s.lon]).addTo(map).bindPopup(
+      `<b>${s.order}. ${s.name}</b><br>${s.address}<br>${s.city}, ${s.state}<br>` +
+      `${s.gallons} gal × $${s.price_per_gallon} = <b>$${s.cost}</b>`));
+  </script>
+{% endif %}
+</body>
+</html>
